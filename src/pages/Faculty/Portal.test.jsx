@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import Portal from './Portal';
-import { TOKEN_KEY, click, pageTitles, reply, stubApi, type } from './testHelpers';
+import { EDITOR_KEY, TOKEN_KEY, click, pageTitles, reply, stubApi, type } from './testHelpers';
 import styles from './Faculty.module.css';
 
 const MB = 1_000_000;
@@ -51,8 +51,8 @@ const TREE = {
   files: [{ name: 'Grace Hopper_Compilers.zip', path: 'Grace Hopper_Compilers.zip', bytes: 87 * MB }],
 };
 
-// As the backend sends them: an id each, no pictures. The second has blanks,
-// as some real rows do.
+// As the backend sends them: an id each, no pictures, and `mine` when added
+// from this browser (Babbage). The second has blanks, as some real rows do.
 const SPEAKERS = [
   {
     id: 'c0ffee01',
@@ -64,6 +64,7 @@ const SPEAKERS = [
     location: 'London',
     area: 'Developer',
     class_speaker: 'Agreed',
+    mine: true,
   },
   {
     id: 'c0ffee02',
@@ -75,6 +76,7 @@ const SPEAKERS = [
     location: '',
     area: 'Finance',
     class_speaker: '',
+    mine: false,
   },
 ];
 
@@ -177,7 +179,13 @@ describe('signing in', () => {
       { route: 'POST /api/faculty/sign-in', authorization: undefined, body: { password: 'correct horse' } },
       { route: 'GET /api/faculty/materials', authorization: 'Bearer tok-1', body: undefined },
       // Fetched straight away, so the Speakers tab is ready when it is opened.
-      { route: 'GET /api/faculty/speakers', authorization: 'Bearer tok-1', body: undefined },
+      // With this browser's editor key, which marks the speakers it added.
+      {
+        route: 'GET /api/faculty/speakers',
+        authorization: 'Bearer tok-1',
+        editor: localStorage.getItem(EDITOR_KEY),
+        body: undefined,
+      },
     ]);
   });
 
@@ -332,6 +340,7 @@ describe('the tabs', () => {
     expect(calls.at(-1)).toEqual({
       route: 'GET /api/faculty/speakers',
       authorization: 'Bearer tok-saved',
+      editor: localStorage.getItem(EDITOR_KEY),
       body: undefined,
     });
     expect(screen.getByText('2 people')).toBeTruthy();
@@ -462,13 +471,19 @@ describe('changing the speakers', () => {
     area: 'Finance',
     class_speaker: '',
   };
-  const WITH_MARY = [...SPEAKERS, { id: 'c0ffee03', ...MARY, lat: 30.2672, lon: -97.7431 }];
+  const WITH_MARY = [...SPEAKERS, { id: 'c0ffee03', ...MARY, mine: true, lat: 30.2672, lon: -97.7431 }];
+  // This browser's editor key.
+  const KEY = '0123456789abcdef'.repeat(4);
 
   async function openSpeakers(routes) {
+    localStorage.setItem(EDITOR_KEY, KEY);
     const calls = await openMaterials({ address: '/faculty/portal?tab=speakers', routes });
     await screen.findByRole('heading', { level: 2, name: 'Charles Babbage' });
     return calls;
   }
+
+  const editButtons = () =>
+    screen.getAllByRole('button').filter((b) => b.textContent === 'Edit').map((b) => b.getAttribute('aria-label'));
 
   // Type into the form's fields, found by the start of their label
   // ("First name (required)").
@@ -496,6 +511,7 @@ describe('changing the speakers', () => {
     expect(calls.at(-1)).toEqual({
       route: 'POST /api/faculty/speakers/add',
       authorization: 'Bearer tok-saved',
+      editor: KEY,
       body: { speaker: MARY },
     });
     expect(screen.queryByRole('form')).toBeNull();
@@ -523,7 +539,8 @@ describe('changing the speakers', () => {
     expect(calls.at(-1)).toEqual({
       route: 'POST /api/faculty/speakers/edit',
       authorization: 'Bearer tok-saved',
-      body: { id: 'c0ffee01', speaker: { ...without(SPEAKERS[0], 'id'), title: 'Mathematician' } },
+      editor: KEY,
+      body: { id: 'c0ffee01', speaker: { ...without(SPEAKERS[0], 'id', 'mine'), title: 'Mathematician' } },
     });
     expect(screen.queryByRole('form')).toBeNull();
     expect(screen.getByText('The changes to Charles Babbage are saved.')).toBeTruthy();
@@ -612,6 +629,69 @@ describe('changing the speakers', () => {
     expect(calls.map((c) => c.route).slice(-2)).toEqual(['POST /api/faculty/speakers/edit', 'GET /api/faculty/speakers']);
   });
 
+  it('offers Edit only on the speakers added from this browser, and says so', async () => {
+    await openSpeakers();
+
+    expect(editButtons()).toEqual(['Edit Charles Babbage']);
+    expect(screen.getByText('You can edit or remove only the speakers you add, and only in this browser.')).toBeTruthy();
+    // Every row keeps room for "Edit", so the organisations line up.
+    expect(screen.getByRole('heading', { level: 2, name: 'Emmy Noether' }).closest('ul').className).toContain(
+      styles.speakerRows,
+    );
+  });
+
+  it('makes this browser a key once, keeps it after signing out, and sends it only to the speakers', async () => {
+    const calls = await openMaterials({
+      address: '/faculty/portal?tab=speakers',
+      routes: {
+        'POST /api/faculty/speakers/add': reply(200, { ok: true, id: 'c0ffee03', speakers: WITH_MARY, places: PLACES }),
+      },
+    });
+    await screen.findByRole('heading', { level: 2, name: 'Charles Babbage' });
+    const key = localStorage.getItem(EDITOR_KEY);
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+
+    click('Add a Speaker');
+    fill({ 'First name': 'Mary', 'Last name': 'Somerville' });
+    click('Add Speaker');
+    await screen.findByRole('heading', { level: 2, name: 'Mary Somerville' });
+    click('Sign out');
+    await screen.findByLabelText('Password');
+
+    expect(calls.map((c) => [c.route, c.editor])).toEqual([
+      ['GET /api/faculty/materials', undefined],
+      ['GET /api/faculty/speakers', key],
+      ['POST /api/faculty/speakers/add', key],
+      ['POST /api/faculty/sign-out', undefined],
+    ]);
+    expect(localStorage.getItem(EDITOR_KEY)).toBe(key);
+  });
+
+  it('says so when a speaker was not added from this browser, and loads the list again', async () => {
+    let lists = 0;
+    const notMine = [{ ...SPEAKERS[0], mine: false }, SPEAKERS[1]];
+    const calls = await openSpeakers({
+      'GET /api/faculty/speakers': () => (lists++ ? speakers(notMine) : speakers())(),
+      'POST /api/faculty/speakers/remove': reply(403, {
+        ok: false,
+        code: 'not_yours',
+        field: '',
+        message: 'You can change only the speakers you added, in the browser you added them in.',
+      }),
+    });
+
+    click('Edit Charles Babbage');
+    click('Remove from the list');
+    click('Remove');
+
+    await screen.findByText('You can change only the speakers you added, in the browser you added them in.');
+    expect(screen.queryByRole('form')).toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: 'Charles Babbage' })).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: /^Edit / })).toEqual([]);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add a Speaker' }));
+    expect(calls.map((c) => c.route).slice(-2)).toEqual(['POST /api/faculty/speakers/remove', 'GET /api/faculty/speakers']);
+  });
+
   it('asks for a new sign-in when the session ended meanwhile', async () => {
     await openSpeakers({ 'POST /api/faculty/speakers/add': signedOut() });
 
@@ -637,7 +717,7 @@ describe('changing the speakers', () => {
   });
 });
 
-const without = (row, key) => Object.fromEntries(Object.entries(row).filter(([k]) => k !== key));
+const without = (row, ...keys) => Object.fromEntries(Object.entries(row).filter(([k]) => !keys.includes(k)));
 
 // As the backend sends them for the map: each with the lat and lon of its
 // place. Two in Austin, one in Seattle, one in London (off the map of the

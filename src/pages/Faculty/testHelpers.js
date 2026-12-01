@@ -4,6 +4,8 @@ import { vi } from 'vitest';
 import { fireEvent, screen } from '@testing-library/react';
 
 export const TOKEN_KEY = 'bei.faculty.session.v1';
+// Where the browser's editor key is kept (facultyApi.js).
+export const EDITOR_KEY = 'bei.faculty.editor.v1';
 
 // jsdom has no IntersectionObserver, which the cards use (through motion) to
 // rise in when scrolled to. This one never reports anything, so the cards are
@@ -34,6 +36,7 @@ export function stubApi(routes) {
       calls.push({
         route: `${method} ${url}`,
         authorization: init.headers?.Authorization,
+        editor: init.headers?.['X-Editor-Key'],
         body: init.body ? JSON.parse(init.body) : undefined,
       });
       const handler = routes[`${method} ${url}`];

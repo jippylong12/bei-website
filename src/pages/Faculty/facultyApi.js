@@ -9,10 +9,11 @@ import { API_BASE } from '../../config/api';
 const NETWORK_ERROR = 'Network error. Please check your connection and try again.';
 const FALLBACK_ERROR = 'That did not work. Please try again.';
 
-async function call(path, { method = 'GET', body, token } = {}) {
+async function call(path, { method = 'GET', body, token, editor } = {}) {
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (editor) headers['X-Editor-Key'] = editorKey();
 
   let res;
   try {
@@ -56,20 +57,22 @@ export const signOut = (token) => call('/api/faculty/sign-out', { method: 'POST'
 
 export const fetchMaterials = (token) => call('/api/faculty/materials', { token });
 
-// The speakers: names, emails and details, no pictures.
-export const fetchSpeakers = (token) => call('/api/faculty/speakers', { token });
+// The speakers: names, emails and details, no pictures. `mine` marks the ones
+// added from this browser.
+export const fetchSpeakers = (token) => call('/api/faculty/speakers', { token, editor: true });
 
-// Faculty can change the speaker list. Each answer is the whole list as it now
-// is (the add answer also has the new speaker's id). A refusal names the form
-// field it is about in `field`. `speaker` holds the form's fields.
+// Faculty can add speakers, and edit and remove the ones they added. Each
+// answer is the whole list as it now is (the add answer also has the new
+// speaker's id). A refusal names the form field it is about in `field`.
+// `speaker` holds the form's fields.
 export const addSpeaker = (token, speaker) =>
-  call('/api/faculty/speakers/add', { method: 'POST', body: { speaker }, token });
+  call('/api/faculty/speakers/add', { method: 'POST', body: { speaker }, token, editor: true });
 
 export const editSpeaker = (token, id, speaker) =>
-  call('/api/faculty/speakers/edit', { method: 'POST', body: { id, speaker }, token });
+  call('/api/faculty/speakers/edit', { method: 'POST', body: { id, speaker }, token, editor: true });
 
 export const removeSpeaker = (token, id) =>
-  call('/api/faculty/speakers/remove', { method: 'POST', body: { id }, token });
+  call('/api/faculty/speakers/remove', { method: 'POST', body: { id }, token, editor: true });
 
 // Start a download of one materials file. A browser cannot send the session
 // token when it follows a link, so the backend first hands out a link that
@@ -109,4 +112,36 @@ export function saveToken(token) {
   } catch {
     // storage blocked: nothing to persist
   }
+}
+
+// Faculty may change only the speakers they added. Everyone signs in with the
+// one password, so the backend tells them apart by browser: this random key,
+// made once and kept in localStorage (signing out keeps it), goes with every
+// speaker request, and the backend marks the speakers added with it. If
+// storage is blocked the key lasts until the page is closed.
+const EDITOR_KEY = 'bei.faculty.editor.v1';
+const EDITOR_KEY_FORM = /^[0-9a-f]{64}$/;
+let keptInPage = '';
+
+function editorKey() {
+  let stored = '';
+  try {
+    stored = localStorage.getItem(EDITOR_KEY) || '';
+  } catch {
+    // storage blocked: the page keeps the key
+  }
+  if (EDITOR_KEY_FORM.test(stored)) {
+    keptInPage = stored;
+    return stored;
+  }
+  if (!keptInPage) {
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    keptInPage = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  try {
+    localStorage.setItem(EDITOR_KEY, keptInPage);
+  } catch {
+    // storage blocked: the page keeps the key
+  }
+  return keptInPage;
 }

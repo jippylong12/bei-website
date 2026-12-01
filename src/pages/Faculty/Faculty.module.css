@@ -450,6 +450,19 @@
   font-size: 0.9rem;
 }
 
+/* Only some speakers have "Edit": every row keeps room for it, so the
+   organisations line up. */
+.speakerRows > .personPlain {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 3rem;
+}
+
+.speakerRule {
+  margin: 0 0 var(--space-md);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+
 /* The speaker just added: lit once, then like the others. */
 .personFresh {
   animation: fresh 2.4s ease-out;
@@ -1400,7 +1413,8 @@
     padding: var(--space-md) var(--space-sm);
   }
 
-  .personWithAction {
+  .personWithAction,
+  .speakerRows > .personPlain {
     grid-template-columns: minmax(0, 1fr);
   }
 

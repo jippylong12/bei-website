@@ -111,8 +111,9 @@ export default function Portal() {
 
   // Add, edit or remove a speaker: `send(token)` makes the call. A good answer
   // is the whole list as it now is, changes by others included. When the
-  // speaker was removed by someone else meanwhile (404), the list is fetched
-  // again. The answer goes back to the form, which says what went wrong.
+  // speaker was removed by someone else meanwhile (404), or is not one this
+  // browser added (403), the list is fetched again. The answer goes back to
+  // the form, which says what went wrong.
   const changeSpeakers = useCallback(
     async (send) => {
       const token = loadToken();
@@ -122,7 +123,7 @@ export default function Portal() {
         endSession(SIGNED_OUT);
       } else if (res.ok) {
         setSpeakers(toSpeakers(res));
-      } else if (res.status === 404) {
+      } else if (res.status === 404 || res.status === 403) {
         const now = await fetchSpeakers(token);
         if (now.ok && loadToken() === token) setSpeakers(toSpeakers(now));
       }
@@ -309,7 +310,8 @@ const VIEWS = [
 
 // Faculty can change the list here: "Add a Speaker" opens the form under the
 // count line; "Edit" on a row opens it in place of that row (List view only).
-// One form is open at a time. When it closes, the keyboard goes back to the
+// Only the speakers added from this browser (`mine`) have "Edit": faculty may
+// change only their own (facultyApi's editor key). One form is open at a time. When it closes, the keyboard goes back to the
 // button that opened it, or, after an add, to the new speaker's row, which is
 // brought into view and lit up once.
 const nameOf = (person) => `${person.first_name} ${person.last_name}`;
@@ -366,12 +368,16 @@ function Speakers({ state, onRetry, onChange }) {
     return res;
   };
 
+  // Gone (404) or not this browser's (403): the form closes, as the list
+  // fetched again may no longer offer it.
+  const lost = (res) => res.status === 404 || res.status === 403;
+
   const edit = (person) => async (values) => {
     const res = await onChange((token) => editSpeaker(token, person.id, values));
     if (res.ok) {
       setSaid({ ok: true, text: `The changes to ${nameOf(values)} are saved.` });
       close({ id: `speaker-edit-${person.id}` });
-    } else if (res.status === 404) {
+    } else if (lost(res)) {
       setSaid({ ok: false, text: res.message });
       close({ id: 'speaker-add' });
     }
@@ -380,7 +386,7 @@ function Speakers({ state, onRetry, onChange }) {
 
   const remove = (person) => async () => {
     const res = await onChange((token) => removeSpeaker(token, person.id));
-    if (res.ok || res.status === 404) {
+    if (res.ok || lost(res)) {
       setSaid(res.ok ? { ok: true, text: `${nameOf(person)} is removed from the speakers.` } : { ok: false, text: res.message });
       close({ id: 'speaker-add' });
     }
@@ -435,6 +441,9 @@ function Speakers({ state, onRetry, onChange }) {
       }
       lead={
         <>
+          <p className={styles.speakerRule}>
+            You can edit or remove only the speakers you add, and only in this browser.
+          </p>
           {/* Always there: a live region that appears already filled is
               often not read out. */}
           <p
@@ -450,7 +459,7 @@ function Speakers({ state, onRetry, onChange }) {
         view === 'map'
           ? (shown) => <MapView people={shown} />
           : (shown) => (
-              <ul className={styles.people}>
+              <ul className={`${styles.people} ${styles.speakerRows}`}>
                 {shown.map((person) =>
                   person.id === form ? (
                     <li key={person.id} className={styles.personEditing}>
@@ -463,15 +472,17 @@ function Speakers({ state, onRetry, onChange }) {
                       person={person}
                       fresh={person.id === fresh}
                       action={
-                        <button
-                          id={`speaker-edit-${person.id}`}
-                          className={styles.linkButton}
-                          type="button"
-                          aria-label={`Edit ${nameOf(person)}`}
-                          onClick={() => open(person.id)}
-                        >
-                          Edit
-                        </button>
+                        person.mine && (
+                          <button
+                            id={`speaker-edit-${person.id}`}
+                            className={styles.linkButton}
+                            type="button"
+                            aria-label={`Edit ${nameOf(person)}`}
+                            onClick={() => open(person.id)}
+                          >
+                            Edit
+                          </button>
+                        )
                       }
                     />
                   ),
