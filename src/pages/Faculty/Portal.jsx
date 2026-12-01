@@ -1,15 +1,18 @@
-import { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  addSpeaker,
   downloadFile,
+  editSpeaker,
   fetchMaterials,
   fetchSpeakers,
   loadToken,
+  removeSpeaker,
   saveToken,
   signIn,
   signOut,
 } from './facultyApi';
-import People from './People';
+import People, { PersonRow } from './People';
 import styles from './Faculty.module.css';
 
 // The map of the speakers, fetched only when someone opens it (it brings
@@ -24,6 +27,9 @@ const SpeakerMap = lazy(() => import('./SpeakerMap'));
 //                                                  emails and details, no pictures;
 //                     ...?tab=speakers&view=map     the same speakers on a map, by
 //                                                  place (SpeakerMap.jsx)
+//
+// In the Speakers tab faculty can also add a speaker, edit one in place, and
+// remove one (SpeakerForm, below).
 //
 // Nothing confidential is in this site's code. The folder listing, every file
 // and the speaker list come from the backend, and only for a signed-in visitor.
@@ -56,9 +62,12 @@ const TABS = [
 
 const SIGNED_OUT = 'Your sign-in has ended. Please sign in again.';
 
-// What to show for an answer from the speakers endpoint.
+// What to show for an answer from the speakers endpoints. `places` are the
+// places on the map, which the form suggests.
 const toSpeakers = (res) =>
-  res.ok ? { status: 'ready', people: res.speakers } : { status: 'error', message: res.message };
+  res.ok
+    ? { status: 'ready', people: res.speakers, places: res.places || [] }
+    : { status: 'error', message: res.message };
 
 export default function Portal() {
   const [params] = useSearchParams();
@@ -96,6 +105,28 @@ export default function Portal() {
       if (loadToken() !== token) return;
       if (res.status === 401) endSession(SIGNED_OUT);
       else setSpeakers(toSpeakers(res));
+    },
+    [endSession],
+  );
+
+  // Add, edit or remove a speaker: `send(token)` makes the call. A good answer
+  // is the whole list as it now is, changes by others included. When the
+  // speaker was removed by someone else meanwhile (404), the list is fetched
+  // again. The answer goes back to the form, which says what went wrong.
+  const changeSpeakers = useCallback(
+    async (send) => {
+      const token = loadToken();
+      const res = await send(token);
+      if (loadToken() !== token) return res;
+      if (res.status === 401) {
+        endSession(SIGNED_OUT);
+      } else if (res.ok) {
+        setSpeakers(toSpeakers(res));
+      } else if (res.status === 404) {
+        const now = await fetchSpeakers(token);
+        if (now.ok && loadToken() === token) setSpeakers(toSpeakers(now));
+      }
+      return res;
     },
     [endSession],
   );
@@ -254,7 +285,7 @@ export default function Portal() {
 
             {/* Each tab's content rises in by itself as it opens. */}
             {tab === 'speakers' ? (
-              <Speakers state={speakers} onRetry={() => loadSpeakers(loadToken())} />
+              <Speakers state={speakers} onRetry={() => loadSpeakers(loadToken())} onChange={changeSpeakers} />
             ) : (
               <Browser tree={tree} onDownload={download} />
             )}
@@ -276,9 +307,85 @@ const VIEWS = [
   { view: 'map', to: '/faculty/portal?tab=speakers&view=map', label: 'Map' },
 ];
 
-function Speakers({ state, onRetry }) {
+// Faculty can change the list here: "Add a Speaker" opens the form under the
+// count line; "Edit" on a row opens it in place of that row (List view only).
+// One form is open at a time. When it closes, the keyboard goes back to the
+// button that opened it, or, after an add, to the new speaker's row, which is
+// brought into view and lit up once.
+const nameOf = (person) => `${person.first_name} ${person.last_name}`;
+
+function Speakers({ state, onRetry, onChange }) {
   const [params] = useSearchParams();
   const view = params.get('view') === 'map' ? 'map' : 'list';
+  const [form, setForm] = useState(null); // null, 'add', or the id of the speaker being edited
+  const [said, setSaid] = useState(null); // { ok, text }: what the last change did
+  const [fresh, setFresh] = useState(''); // the id of the speaker just added
+  const returnTo = useRef(null); // { id, scroll }: where the keyboard goes when the form closes
+
+  // The areas already in the list, most speakers first, for the form.
+  const areas = useMemo(() => {
+    const counts = new Map();
+    for (const person of state.people || []) {
+      if (person.area) counts.set(person.area, (counts.get(person.area) || 0) + 1);
+    }
+    return [...counts].sort((a, b) => b[1] - a[1]).map(([area]) => area);
+  }, [state.people]);
+
+  useEffect(() => {
+    if (form || !returnTo.current) return;
+    const { id, scroll } = returnTo.current;
+    returnTo.current = null;
+    // The new speaker's row may be left out by the search or area filter.
+    const target = document.getElementById(id) || document.getElementById('speaker-add');
+    if (scroll && target?.id === id) {
+      const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      target.scrollIntoView?.({ block: 'center', behavior: still ? 'auto' : 'smooth' });
+    }
+    target?.focus({ preventScroll: true });
+  }, [form]);
+
+  const open = (which) => {
+    setSaid(null);
+    setFresh('');
+    setForm(which);
+  };
+
+  const close = (focus) => {
+    returnTo.current = focus;
+    setForm(null);
+  };
+
+  const add = async (values) => {
+    const res = await onChange((token) => addSpeaker(token, values));
+    if (res.ok) {
+      const added = res.speakers.find((person) => person.id === res.id) || values;
+      setFresh(res.id);
+      setSaid({ ok: true, text: `${nameOf(added)} is added to the speakers.` });
+      close({ id: `speaker-edit-${res.id}`, scroll: true });
+    }
+    return res;
+  };
+
+  const edit = (person) => async (values) => {
+    const res = await onChange((token) => editSpeaker(token, person.id, values));
+    if (res.ok) {
+      setSaid({ ok: true, text: `The changes to ${nameOf(values)} are saved.` });
+      close({ id: `speaker-edit-${person.id}` });
+    } else if (res.status === 404) {
+      setSaid({ ok: false, text: res.message });
+      close({ id: 'speaker-add' });
+    }
+    return res;
+  };
+
+  const remove = (person) => async () => {
+    const res = await onChange((token) => removeSpeaker(token, person.id));
+    if (res.ok || res.status === 404) {
+      setSaid(res.ok ? { ok: true, text: `${nameOf(person)} is removed from the speakers.` } : { ok: false, text: res.message });
+      close({ id: 'speaker-add' });
+    }
+    return res;
+  };
 
   if (state.status === 'error') {
     return (
@@ -297,15 +404,244 @@ function Speakers({ state, onRetry }) {
       </p>
     );
   }
+  const formFor = (person) => (
+    <SpeakerForm
+      person={person}
+      places={state.places}
+      areas={areas}
+      onSave={person ? edit(person) : add}
+      onRemove={person && remove(person)}
+      onCancel={() => close({ id: person ? `speaker-edit-${person.id}` : 'speaker-add' })}
+    />
+  );
+
   return (
     <People
       people={state.people}
       searchLabel="Search the speakers"
-      aside={<ViewSwitch view={view} />}
-      renderShown={view === 'map' ? (shown) => <MapView people={shown} /> : undefined}
+      aside={
+        <div className={styles.speakerTools}>
+          <button
+            id="speaker-add"
+            className={`${styles.outline} ${styles.addButton}`}
+            type="button"
+            disabled={form === 'add'}
+            onClick={() => open('add')}
+          >
+            Add a Speaker
+          </button>
+          <ViewSwitch view={view} />
+        </div>
+      }
+      lead={
+        <>
+          {/* Always there: a live region that appears already filled is
+              often not read out. */}
+          <p
+            className={`${styles.notice} ${styles.noticeWide} ${said ? (said.ok ? styles.ok : styles.err) : ''}`}
+            role="status"
+          >
+            {said?.text}
+          </p>
+          {form === 'add' && <div className={`${styles.editorCard} ${styles.enter}`}>{formFor(null)}</div>}
+        </>
+      }
+      renderShown={
+        view === 'map'
+          ? (shown) => <MapView people={shown} />
+          : (shown) => (
+              <ul className={styles.people}>
+                {shown.map((person) =>
+                  person.id === form ? (
+                    <li key={person.id} className={styles.personEditing}>
+                      {formFor(person)}
+                    </li>
+                  ) : (
+                    <PersonRow
+                      key={person.id}
+                      id={`speaker-${person.id}`}
+                      person={person}
+                      fresh={person.id === fresh}
+                      action={
+                        <button
+                          id={`speaker-edit-${person.id}`}
+                          className={styles.linkButton}
+                          type="button"
+                          aria-label={`Edit ${nameOf(person)}`}
+                          onClick={() => open(person.id)}
+                        >
+                          Edit
+                        </button>
+                      }
+                    />
+                  ),
+                )}
+              </ul>
+            )
+      }
       rise={styles.enter}
       bodyKey={view}
     />
+  );
+}
+
+// The fields of a speaker that faculty set, with the longest each may be (as
+// the backend allows: faculty.SPEAKER_LIMITS).
+const SPEAKER_FIELDS = [
+  { name: 'first_name', label: 'First name', max: 80, required: true },
+  { name: 'last_name', label: 'Last name', max: 80, required: true },
+  { name: 'email', label: 'Email', max: 254, type: 'email' },
+  { name: 'title', label: 'Title', max: 200 },
+  { name: 'affiliation', label: 'Organization', max: 200 },
+  { name: 'location', label: 'Place', max: 100 },
+  { name: 'area', label: 'Area', max: 60 },
+  { name: 'class_speaker', label: 'Class speaker', max: 100 },
+];
+
+const placeKey = (place) => place.trim().split(/\s+/).join(' ').toLowerCase();
+
+// The form that adds a speaker (`person` null) or edits one. `onSave(values)`
+// and `onRemove()` answer as the API does; when the answer is a refusal the
+// form stays open, says why, and puts the keyboard in the field it is about.
+// Removing asks once more first, in the form itself.
+function SpeakerForm({ person, places, areas, onSave, onRemove, onCancel }) {
+  const formId = useId();
+  const [values, setValues] = useState(() =>
+    Object.fromEntries(SPEAKER_FIELDS.map(({ name }) => [name, person?.[name] || ''])),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const first = useRef(null);
+  const keep = useRef(null);
+  const removeStart = useRef(null);
+  const asked = useRef(false);
+
+  const fieldId = (name) => `${formId}-${name}`;
+  const who = person ? nameOf(person) : '';
+
+  useEffect(() => {
+    first.current?.focus();
+  }, []);
+
+  // Asking to remove takes the keyboard to "Keep"; keeping brings it back.
+  useEffect(() => {
+    if (confirming) {
+      asked.current = true;
+      keep.current?.focus();
+    } else if (asked.current) {
+      removeStart.current?.focus();
+    }
+  }, [confirming]);
+
+  const refused = (res) => {
+    setError(res.message);
+    if (res.field) document.getElementById(fieldId(res.field))?.focus();
+  };
+
+  const submit = async (ev) => {
+    ev.preventDefault();
+    setBusy(true);
+    setError('');
+    const res = await onSave(values);
+    setBusy(false);
+    if (!res.ok) refused(res);
+  };
+
+  const removeNow = async () => {
+    setBusy(true);
+    setError('');
+    const res = await onRemove();
+    setBusy(false);
+    if (!res.ok) {
+      setConfirming(false);
+      refused(res);
+    }
+  };
+
+  const place = values.location.trim();
+  const offMap = place && !places.some((known) => placeKey(known) === placeKey(place));
+
+  return (
+    <form className={styles.editor} onSubmit={submit} aria-label={person ? `Edit ${who}` : 'Add a speaker'}>
+      <h2 className={styles.editorTitle}>{person ? `Edit ${who}` : 'Add a Speaker'}</h2>
+
+      {SPEAKER_FIELDS.map(({ name, label, max, required, type }, index) => (
+        <div key={name} className={styles.field}>
+          <label className={styles.label} htmlFor={fieldId(name)}>
+            {label}
+            {required && <span className={styles.required}> (required)</span>}
+          </label>
+          <input
+            id={fieldId(name)}
+            ref={index === 0 ? first : undefined}
+            className={styles.input}
+            type={type || 'text'}
+            required={required}
+            maxLength={max}
+            autoComplete="off"
+            list={name === 'location' ? `${formId}-places` : name === 'area' ? `${formId}-areas` : undefined}
+            value={values[name]}
+            onChange={(e) => setValues((was) => ({ ...was, [name]: e.target.value }))}
+          />
+          {name === 'location' && offMap && (
+            <p className={styles.hint}>
+              {place} is not on the map yet, so the map lists this speaker under “Place not known”.
+            </p>
+          )}
+          {name === 'class_speaker' && <p className={styles.hint}>Will they speak to a class? For example: Agreed.</p>}
+        </div>
+      ))}
+
+      <datalist id={`${formId}-places`}>
+        {places.map((known) => (
+          <option key={known} value={known} />
+        ))}
+      </datalist>
+      <datalist id={`${formId}-areas`}>
+        {areas.map((area) => (
+          <option key={area} value={area} />
+        ))}
+      </datalist>
+
+      {error && (
+        <p className={styles.formError} role="alert">
+          {error}
+        </p>
+      )}
+
+      {confirming ? (
+        <div className={styles.confirm}>
+          <p>Remove {who} from the speakers?</p>
+          <button className={`${styles.outline} ${styles.danger}`} type="button" disabled={busy} onClick={removeNow}>
+            {busy ? 'Removing…' : 'Remove'}
+          </button>
+          <button ref={keep} className={styles.linkButton} type="button" disabled={busy} onClick={() => setConfirming(false)}>
+            Keep
+          </button>
+        </div>
+      ) : (
+        <div className={styles.editorActions}>
+          <button className={styles.cta} type="submit" disabled={busy}>
+            {busy ? 'Saving…' : person ? 'Save Changes' : 'Add Speaker'}
+          </button>
+          <button className={styles.linkButton} type="button" disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+          {person && (
+            <button
+              ref={removeStart}
+              className={`${styles.linkButton} ${styles.removeStart}`}
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirming(true)}
+            >
+              Remove from the list
+            </button>
+          )}
+        </div>
+      )}
+    </form>
   );
 }
 

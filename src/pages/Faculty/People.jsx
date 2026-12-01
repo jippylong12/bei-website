@@ -11,16 +11,19 @@ import styles from './Faculty.module.css';
 // the search box for screen readers.
 //
 // The Portal's Speakers also has a map (SpeakerMap.jsx), which shows the same
-// search and filter, so for it:
-// - `aside` sits at the end of the count line (the List | Map switch);
+// search and filter, and faculty can change the list there, so for it:
+// - `aside` sits at the end of the count line (Add a Speaker, and the
+//   List | Map switch);
+// - `lead` goes under the count line, above the people, and stays there
+//   whatever the search leaves (the form that adds a speaker);
 // - `renderShown(people)` draws the people the search and filter leave
-//   instead of the rows (the map);
+//   instead of the rows (the map, or rows that can be edited);
 // - `rise` is the class that brings content in (Faculty.module.css .enter),
 //   put on the search and count, and separately on what is under them, and
 //   `bodyKey` names what is under them: when it changes (List to Map), only
 //   that part is new and rises in again, and what was typed in the search
 //   stays. Without `rise` the caller brings the whole list in.
-export default function People({ people, imageUrl, searchLabel, aside, renderShown, rise, bodyKey }) {
+export default function People({ people, imageUrl, searchLabel, aside, lead, renderShown, rise, bodyKey }) {
   const [query, setQuery] = useState('');
   const [area, setArea] = useState(''); // '' = every area
 
@@ -84,6 +87,8 @@ export default function People({ people, imageUrl, searchLabel, aside, renderSho
         </div>
       </div>
 
+      {lead}
+
       <div key={bodyKey} className={rise}>
         {shown.length === 0 ? (
           <p className={styles.empty}>
@@ -109,35 +114,50 @@ export default function People({ people, imageUrl, searchLabel, aside, renderSho
   );
 }
 
-// One row per person: [headshot] [name, title, details, email] [organisation].
 function PersonRows({ shown, imageUrl }) {
   return (
     <ul className={styles.people}>
       {shown.map(({ person, index }) => (
-        <li
-          key={index}
-          className={[styles.person, !imageUrl && styles.personPlain, person.bio && styles.personWithBio]
-            .filter(Boolean)
-            .join(' ')}
-        >
-          {imageUrl && <Portrait person={person} imageUrl={imageUrl} />}
-          <div className={styles.personMain}>
-            <h2 className={styles.name}>
-              {person.first_name} {person.last_name}
-            </h2>
-            {person.title && <p className={styles.role}>{person.title}</p>}
-            {details(person) && <p className={styles.role}>{details(person)}</p>}
-            {person.email && (
-              <a className={styles.email} href={`mailto:${person.email}`}>
-                {person.email}
-              </a>
-            )}
-          </div>
-          {person.affiliation && <p className={styles.org}>{person.affiliation}</p>}
-          {person.bio && <Bio person={person} />}
-        </li>
+        <PersonRow key={person.id || index} person={person} imageUrl={imageUrl} />
       ))}
     </ul>
+  );
+}
+
+// One person: [headshot] [name, title, details, email] [organisation], and
+// `action` (a button) at the end of the row. `fresh` lights the row up once
+// (a speaker just added). `id` is the row's element id.
+export function PersonRow({ person, imageUrl, action, fresh, id }) {
+  return (
+    <li
+      id={id}
+      className={[
+        styles.person,
+        !imageUrl && styles.personPlain,
+        person.bio && styles.personWithBio,
+        action && styles.personWithAction,
+        fresh && styles.personFresh,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      {imageUrl && <Portrait person={person} imageUrl={imageUrl} />}
+      <div className={styles.personMain}>
+        <h2 className={styles.name}>
+          {person.first_name} {person.last_name}
+        </h2>
+        {person.title && <p className={styles.role}>{person.title}</p>}
+        {details(person) && <p className={styles.role}>{details(person)}</p>}
+        {person.email && (
+          <a className={styles.email} href={`mailto:${person.email}`}>
+            {person.email}
+          </a>
+        )}
+      </div>
+      {person.affiliation && <p className={styles.org}>{person.affiliation}</p>}
+      {action && <div className={styles.personAction}>{action}</div>}
+      {person.bio && <Bio person={person} />}
+    </li>
   );
 }
 

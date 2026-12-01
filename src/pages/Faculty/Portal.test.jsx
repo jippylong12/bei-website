@@ -51,10 +51,11 @@ const TREE = {
   files: [{ name: 'Grace Hopper_Compilers.zip', path: 'Grace Hopper_Compilers.zip', bytes: 87 * MB }],
 };
 
-// As the backend sends them: no pictures. The second has blanks, as some real
-// rows do.
+// As the backend sends them: an id each, no pictures. The second has blanks,
+// as some real rows do.
 const SPEAKERS = [
   {
+    id: 'c0ffee01',
     first_name: 'Charles',
     last_name: 'Babbage',
     email: 'charles@example.org',
@@ -65,6 +66,7 @@ const SPEAKERS = [
     class_speaker: 'Agreed',
   },
   {
+    id: 'c0ffee02',
     first_name: 'Emmy',
     last_name: 'Noether',
     email: '',
@@ -77,7 +79,9 @@ const SPEAKERS = [
 ];
 
 const materials = (tree = TREE) => reply(200, { ok: true, materials: tree });
-const speakers = (people = SPEAKERS) => reply(200, { ok: true, speakers: people });
+// The places on the map: London and Austin.
+const PLACES = ['London', 'Austin'];
+const speakers = (people = SPEAKERS) => reply(200, { ok: true, speakers: people, places: PLACES });
 const signedOut = () => reply(401, { ok: false, code: 'signed_out', message: 'Please sign in.' });
 
 // The page under its real route, so the tab links work.
@@ -446,12 +450,202 @@ describe('the tabs', () => {
   });
 });
 
+describe('changing the speakers', () => {
+  // Mary as the form sends her: every field, blanks included.
+  const MARY = {
+    first_name: 'Mary',
+    last_name: 'Somerville',
+    email: 'mary@example.org',
+    title: 'Astronomer',
+    affiliation: 'Example Observatory',
+    location: 'Austin',
+    area: 'Finance',
+    class_speaker: '',
+  };
+  const WITH_MARY = [...SPEAKERS, { id: 'c0ffee03', ...MARY, lat: 30.2672, lon: -97.7431 }];
+
+  async function openSpeakers(routes) {
+    const calls = await openMaterials({ address: '/faculty/portal?tab=speakers', routes });
+    await screen.findByRole('heading', { level: 2, name: 'Charles Babbage' });
+    return calls;
+  }
+
+  // Type into the form's fields, found by the start of their label
+  // ("First name (required)").
+  const fill = (values) => Object.entries(values).forEach(([label, value]) => type(new RegExp(`^${label}`), value));
+
+  it('adds a speaker, then shows the list the backend answers with and lights the new row', async () => {
+    const calls = await openSpeakers({
+      'POST /api/faculty/speakers/add': reply(200, { ok: true, id: 'c0ffee03', speakers: WITH_MARY, places: PLACES }),
+    });
+
+    click('Add a Speaker');
+    expect(document.activeElement).toBe(screen.getByLabelText(/^First name/));
+    fill({
+      'First name': 'Mary',
+      'Last name': 'Somerville',
+      Email: 'mary@example.org',
+      Title: 'Astronomer',
+      Organization: 'Example Observatory',
+      Place: 'Austin',
+      Area: 'Finance',
+    });
+    click('Add Speaker');
+
+    await screen.findByRole('heading', { level: 2, name: 'Mary Somerville' });
+    expect(calls.at(-1)).toEqual({
+      route: 'POST /api/faculty/speakers/add',
+      authorization: 'Bearer tok-saved',
+      body: { speaker: MARY },
+    });
+    expect(screen.queryByRole('form')).toBeNull();
+    expect(screen.getByText('3 people')).toBeTruthy();
+    expect(screen.getByText('Mary Somerville is added to the speakers.')).toBeTruthy();
+    const mary = screen.getByRole('heading', { level: 2, name: 'Mary Somerville' }).closest('li');
+    expect(mary.className).toContain(styles.personFresh);
+    expect(document.activeElement).toBe(within(mary).getByRole('button', { name: 'Edit Mary Somerville' }));
+  });
+
+  it('edits a speaker in place of their row, sending their id and every field', async () => {
+    const changed = [{ ...SPEAKERS[0], title: 'Mathematician' }, SPEAKERS[1]];
+    const calls = await openSpeakers({
+      'POST /api/faculty/speakers/edit': reply(200, { ok: true, speakers: changed, places: PLACES }),
+    });
+
+    click('Edit Charles Babbage');
+    const form = screen.getByRole('form', { name: 'Edit Charles Babbage' });
+    expect(form.closest('li')).toBeTruthy();
+    expect(screen.getByLabelText('Email').value).toBe('charles@example.org');
+    type('Title', 'Mathematician');
+    click('Save Changes');
+
+    await screen.findByText('Mathematician');
+    expect(calls.at(-1)).toEqual({
+      route: 'POST /api/faculty/speakers/edit',
+      authorization: 'Bearer tok-saved',
+      body: { id: 'c0ffee01', speaker: { ...without(SPEAKERS[0], 'id'), title: 'Mathematician' } },
+    });
+    expect(screen.queryByRole('form')).toBeNull();
+    expect(screen.getByText('The changes to Charles Babbage are saved.')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Charles Babbage' }));
+  });
+
+  it('removes a speaker only after asking once more, and Keep keeps them', async () => {
+    const calls = await openSpeakers({
+      'POST /api/faculty/speakers/remove': reply(200, { ok: true, speakers: [SPEAKERS[1]], places: PLACES }),
+    });
+
+    click('Edit Charles Babbage');
+    click('Remove from the list');
+    expect(screen.getByText('Remove Charles Babbage from the speakers?')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keep' }));
+    click('Keep');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove from the list' }));
+    expect(calls.map((c) => c.route)).not.toContain('POST /api/faculty/speakers/remove');
+
+    click('Remove from the list');
+    click('Remove');
+
+    await screen.findByText('Charles Babbage is removed from the speakers.');
+    expect(calls.at(-1).body).toEqual({ id: 'c0ffee01' });
+    expect(screen.queryByRole('heading', { level: 2, name: 'Charles Babbage' })).toBeNull();
+    expect(screen.getByText('1 person')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add a Speaker' }));
+  });
+
+  it('says why a change was refused, beside the field, and keeps what was typed', async () => {
+    const calls = await openSpeakers({
+      'POST /api/faculty/speakers/add': reply(409, {
+        ok: false,
+        code: 'duplicate',
+        field: 'email',
+        message: 'charles@example.org is already in the list, for Charles Babbage.',
+      }),
+    });
+
+    click('Add a Speaker');
+    fill({ 'First name': 'Chuck', 'Last name': 'Babbage', Email: 'charles@example.org' });
+    click('Add Speaker');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('charles@example.org is already in the list, for Charles Babbage.');
+    expect(document.activeElement).toBe(screen.getByLabelText('Email'));
+    expect(screen.getByLabelText(/^First name/).value).toBe('Chuck');
+    expect(screen.getByRole('button', { name: 'Add Speaker' }).disabled).toBe(false);
+    expect(screen.getByText('2 people')).toBeTruthy();
+    expect(calls.filter((c) => c.route === 'GET /api/faculty/speakers')).toHaveLength(1);
+  });
+
+  it('suggests the places on the map, and says when the one typed is not on it', async () => {
+    await openSpeakers();
+    click('Add a Speaker');
+
+    const place = screen.getByLabelText('Place');
+    expect([...document.getElementById(place.getAttribute('list')).options].map((o) => o.value)).toEqual(PLACES);
+    type('Place', '  austin ');
+    expect(screen.queryByText(/not on the map yet/)).toBeNull();
+    type('Place', 'Miami');
+    expect(
+      screen.getByText('Miami is not on the map yet, so the map lists this speaker under “Place not known”.'),
+    ).toBeTruthy();
+  });
+
+  it('says so when the speaker was removed meanwhile, and loads the list again', async () => {
+    let lists = 0;
+    const calls = await openSpeakers({
+      'GET /api/faculty/speakers': () => (lists++ ? speakers([SPEAKERS[1]]) : speakers())(),
+      'POST /api/faculty/speakers/edit': reply(404, {
+        ok: false,
+        code: 'not_found',
+        field: '',
+        message: 'That speaker is no longer in the list. Someone may have changed it meanwhile; it has been loaded again.',
+      }),
+    });
+
+    click('Edit Charles Babbage');
+    type('Title', 'Mathematician');
+    click('Save Changes');
+
+    await screen.findByText(/no longer in the list/);
+    expect(screen.queryByRole('form')).toBeNull();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Charles Babbage' })).toBeNull();
+    expect(calls.map((c) => c.route).slice(-2)).toEqual(['POST /api/faculty/speakers/edit', 'GET /api/faculty/speakers']);
+  });
+
+  it('asks for a new sign-in when the session ended meanwhile', async () => {
+    await openSpeakers({ 'POST /api/faculty/speakers/add': signedOut() });
+
+    click('Add a Speaker');
+    fill({ 'First name': 'Mary', 'Last name': 'Somerville' });
+    click('Add Speaker');
+
+    await screen.findByLabelText('Password');
+    expect(notice()).toBe('Your sign-in has ended. Please sign in again.');
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it('Cancel closes the form, sends nothing, and gives the keyboard back', async () => {
+    const calls = await openSpeakers();
+
+    click('Add a Speaker');
+    type(/^First name/, 'Mary');
+    click('Cancel');
+
+    expect(screen.queryByRole('form')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add a Speaker' }));
+    expect(calls.map((c) => c.route)).toEqual(['GET /api/faculty/materials', 'GET /api/faculty/speakers']);
+  });
+});
+
+const without = (row, key) => Object.fromEntries(Object.entries(row).filter(([k]) => k !== key));
+
 // As the backend sends them for the map: each with the lat and lon of its
 // place. Two in Austin, one in Seattle, one in London (off the map of the
 // United States) and one whose place is not known.
 const AUSTIN = { location: 'Austin', lat: 30.2672, lon: -97.7431 };
 const MAP_SPEAKERS = [
   {
+    id: 'a0a0a0a1',
     first_name: 'Ada',
     last_name: 'Lovelace',
     email: 'ada@example.org',
@@ -462,6 +656,7 @@ const MAP_SPEAKERS = [
     ...AUSTIN,
   },
   {
+    id: 'a0a0a0a2',
     first_name: 'Grace',
     last_name: 'Hopper',
     email: '',
@@ -472,6 +667,7 @@ const MAP_SPEAKERS = [
     ...AUSTIN,
   },
   {
+    id: 'a0a0a0a3',
     first_name: 'Mary',
     last_name: 'Somerville',
     email: 'mary@example.org',

@@ -418,6 +418,155 @@
   box-shadow: inset 0 -2px 0 var(--color-accent);
 }
 
+/* ---- The Portal's speakers: adding, editing and removing ----
+   "Add a Speaker" sits before the List | Map switch, at its height. The form
+   is built from the sign-in card's parts (labels over the fields, the fields
+   sunk into the navy, the gold button): as a card with the gold bar under the
+   count line when adding, and in place of the speaker's row when editing. */
+
+.speakerTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.addButton {
+  padding: 0.4rem 1.1rem;
+  font-size: 0.875rem;
+}
+
+.addButton:disabled {
+  cursor: default;
+}
+
+/* A speaker's row with "Edit" at its end. */
+.personWithAction {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+}
+
+.personAction {
+  grid-column: 3;
+  font-size: 0.9rem;
+}
+
+/* The speaker just added: lit once, then like the others. */
+.personFresh {
+  animation: fresh 2.4s ease-out;
+}
+
+@keyframes fresh {
+  from {
+    background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  }
+}
+
+.editorCard {
+  position: relative;
+  overflow: hidden;
+  margin-bottom: var(--space-lg);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--card-radius);
+}
+
+.editorCard::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--color-accent);
+  opacity: 0.6;
+}
+
+.personEditing {
+  background: color-mix(in srgb, var(--bei-cream) 4%, transparent);
+}
+
+.editor {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm) var(--space-md);
+  padding: var(--space-lg);
+}
+
+.personEditing .editor {
+  padding: var(--space-md);
+}
+
+.editor .input {
+  background: var(--color-bg);
+}
+
+.editorTitle {
+  grid-column: 1 / -1;
+  font-size: 1.35rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.field .label {
+  margin-top: 0;
+}
+
+.required {
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
+.hint {
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+
+.formError {
+  grid-column: 1 / -1;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.95rem;
+  line-height: 1.6;
+  color: #f0a3a3;
+  background: var(--color-bg);
+  border-left: 2px solid currentColor;
+}
+
+.editorActions,
+.confirm {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+  margin-top: var(--space-xs);
+}
+
+.removeStart {
+  margin-left: auto;
+}
+
+.confirm {
+  padding: 0.75rem 1rem;
+  background: var(--color-bg);
+  border-left: 2px solid #f0a3a3;
+}
+
+.danger {
+  color: #f0a3a3 !important;
+  border-color: #f0a3a3;
+}
+
+.danger:hover:not(:disabled) {
+  color: var(--bei-navy) !important;
+  background: #f0a3a3;
+}
+
 /* The map (SpeakerMap.jsx) beside the panel of places, the two of a height:
    the map sets it, and a longer panel scrolls inside itself.
 
@@ -1116,7 +1265,8 @@
   .waiting,
   .land,
   .pinMark,
-  .placeTag {
+  .placeTag,
+  .personFresh {
     animation: none;
   }
 
@@ -1241,5 +1391,24 @@
 
   .mapFigure {
     padding: var(--space-xs);
+  }
+
+  /* The speaker form in one column, and "Edit" under the organisation. */
+  .editor,
+  .personEditing .editor {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-md) var(--space-sm);
+  }
+
+  .personWithAction {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .personAction {
+    grid-column: 1;
+  }
+
+  .removeStart {
+    margin-left: 0;
   }
 }

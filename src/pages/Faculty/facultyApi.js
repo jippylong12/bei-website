@@ -32,6 +32,7 @@ async function call(path, { method = 'GET', body, token } = {}) {
     status: res.status,
     code: data.code,
     message: data.message || FALLBACK_ERROR,
+    field: data.field || '',
   };
 }
 
@@ -57,6 +58,18 @@ export const fetchMaterials = (token) => call('/api/faculty/materials', { token 
 
 // The speakers: names, emails and details, no pictures.
 export const fetchSpeakers = (token) => call('/api/faculty/speakers', { token });
+
+// Faculty can change the speaker list. Each answer is the whole list as it now
+// is (the add answer also has the new speaker's id). A refusal names the form
+// field it is about in `field`. `speaker` holds the form's fields.
+export const addSpeaker = (token, speaker) =>
+  call('/api/faculty/speakers/add', { method: 'POST', body: { speaker }, token });
+
+export const editSpeaker = (token, id, speaker) =>
+  call('/api/faculty/speakers/edit', { method: 'POST', body: { id, speaker }, token });
+
+export const removeSpeaker = (token, id) =>
+  call('/api/faculty/speakers/remove', { method: 'POST', body: { id }, token });
 
 // Start a download of one materials file. A browser cannot send the session
 // token when it follows a link, so the backend first hands out a link that
